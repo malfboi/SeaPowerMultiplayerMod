@@ -69,13 +69,36 @@ namespace SeapowerMultiplayer.Net2
         // These are the identical linear mapping in double, so results agree with the
         // game's world to well under a millimetre while dropping the staircase. Keep
         // them exact inverses of each other.
+        //
+        // Game 0.9 added a second world projection, Lambert conformal conic, and turned
+        // it on for every mission that does not set [General] DisableLCC. Under it the
+        // centre tile indexes a small regional LCC grid, not the global lat/lon grid, so
+        // the linear mapping below put everything at ~90N 180W. Units hid it (their own
+        // update rebuilds _geoPosition with the game's converter) but weapon replicas,
+        // whose _geoPosition is set only from here, sat at the pole on the map while
+        // rendering correctly in 3D. Each call follows the game's live flag, exactly as
+        // Utils.longLatToLocalV3 / worldPositionFromUnityToLongLat do.
         private const double UnitsPerTile = 330.71396d;
         private const double DegPerTile   = 0.2d;
         private const double TileEdgeDeg  = 1d / 120d;
 
+        private const double DegToRad     = Math.PI / 180d;
+        private const double RadToDeg     = 180d / Math.PI;
+
+        private static bool LccEnabled => Globals.LCCTerrain.Enabled.Data;
+
         public static Vector3 ToUnity(double latDeg, double lonDeg, float heightM)
         {
             var centre = Globals._currentCenterTile;
+
+            if (LccEnabled)
+            {
+                LccTileCoord(latDeg, lonDeg, out double tx, out double ty);
+                return new Vector3(
+                    (float)(UnitsPerTile * (tx - Mathf.FloorToInt(centre.x) - 0.5d)),
+                    heightM,
+                    (float)(-UnitsPerTile * (ty - Mathf.FloorToInt(centre.y) - 0.5d)));
+            }
 
             double lonTiles = (lonDeg + 180d - TileEdgeDeg) / DegPerTile - Mathf.FloorToInt(centre.x);
             // Antimeridian handling, mirroring Utils.calculateCorrectionFor180EW
@@ -93,12 +116,94 @@ namespace SeapowerMultiplayer.Net2
         {
             var centre = Globals._currentCenterTile;
 
+            if (LccEnabled)
+            {
+                LccGeo(worldPos.x / UnitsPerTile + Mathf.FloorToInt(centre.x) + 0.5d,
+                       -worldPos.z / UnitsPerTile + Mathf.FloorToInt(centre.y) + 0.5d,
+                       out double latDeg, out double lonDeg);
+                return new GeoPosition(latDeg, lonDeg, worldPos.y);
+            }
+
             double lon = DegPerTile * (worldPos.x / UnitsPerTile + Mathf.FloorToInt(centre.x) + 0.5d)
                          + TileEdgeDeg - 180d;
             double lat = 90d - (DegPerTile * (-worldPos.z / UnitsPerTile + Mathf.FloorToInt(centre.y) + 0.5d)
                          + TileEdgeDeg);
 
             return new GeoPosition(Utils.WrapAngle90(lat), Utils.WrapAngle(lon), worldPos.y);
+        }
+
+        // ── Lambert conformal conic (game 0.9) ───────────────────────────────
+        //
+        // SeaPower.LCC.Transform / InverseTransform plus GridFrame's tile scaling,
+        // redone in double. The game rotates through float3 in both directions, which
+        // quantizes position to ~0.3 m - the same kind of staircase the linear path
+        // above exists to avoid. Same parameters, same formulas; only the precision
+        // differs. The oblique quaternion is normalized here so the inverse rotation
+        // is exact and the two functions stay true inverses.
+
+        private static void LccTileCoord(double latDeg, double lonDeg, out double tx, out double ty)
+        {
+            var p = Globals.LCCTerrain.LambertProjection.Data;
+
+            double lat = latDeg * DegToRad, lon = lonDeg * DegToRad;
+            double cl = Math.Cos(lat);
+            Rotate(p.obliqueRotation, false, cl * Math.Cos(lon), cl * Math.Sin(lon), Math.Sin(lat),
+                   out double ox, out double oy, out double oz);
+
+            double r     = Math.Sqrt(ox * ox + oy * oy);
+            double rho   = p.F / Math.Pow((1d + r + oz) / (1d + r - oz), p.n);
+            double theta = Math.Atan2(oy, ox) - p.ref_lon;
+            theta -= 2d * Math.PI * Math.Round(theta / (2d * Math.PI));
+            double px = rho * Math.Sin(p.n * theta);
+            double py = p.rho_0 - rho * Math.Cos(p.n * theta);
+
+            double extent = Globals.LCCTerrain.MapExtent.Data;
+            double scale  = Globals.LCCTerrain.TexSize.Data / (2d * extent) / 24d;
+            tx = (extent + px) * scale;
+            ty = (extent - py) * scale;
+        }
+
+        private static void LccGeo(double tx, double ty, out double latDeg, out double lonDeg)
+        {
+            var p = Globals.LCCTerrain.LambertProjection.Data;
+
+            double extent = Globals.LCCTerrain.MapExtent.Data;
+            double scale  = 24d * (2d * extent / Globals.LCCTerrain.TexSize.Data);
+            double px = tx * scale - extent;
+            double py = extent - ty * scale;
+
+            double dy   = p.rho_0 - py;
+            double sgn  = Math.Sign(p.n);
+            double rho  = sgn * Math.Sqrt(px * px + dy * dy);
+            double lonO = Math.Atan2(sgn * px, sgn * dy) / p.n + p.ref_lon;
+            double t    = Math.Pow(rho / p.F, 1d / p.n);
+            double t2   = t * t;
+            double rxy  = 2d * t / (1d + t2);
+            Rotate(p.obliqueRotation, true, rxy * Math.Cos(lonO), rxy * Math.Sin(lonO), (1d - t2) / (1d + t2),
+                   out double x, out double y, out double z);
+
+            latDeg = Math.Asin(Math.Max(-1d, Math.Min(1d, z))) * RadToDeg;
+            lonDeg = Math.Atan2(y, x) * RadToDeg;
+        }
+
+        /// <summary>v' = q v q* (or q* v q when <paramref name="inverse"/>), in double,
+        /// with q normalized first.</summary>
+        private static void Rotate(Unity.Mathematics.quaternion q, bool inverse,
+                                   double vx, double vy, double vz,
+                                   out double rx, out double ry, out double rz)
+        {
+            double qx = q.value.x, qy = q.value.y, qz = q.value.z, qw = q.value.w;
+            double norm = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+            qx /= norm; qy /= norm; qz /= norm; qw /= norm;
+            if (inverse) { qx = -qx; qy = -qy; qz = -qz; }
+
+            // t = 2 (q.xyz x v);  v' = v + w t + q.xyz x t
+            double tx = 2d * (qy * vz - qz * vy);
+            double ty = 2d * (qz * vx - qx * vz);
+            double tz = 2d * (qx * vy - qy * vx);
+            rx = vx + qw * tx + (qy * tz - qz * ty);
+            ry = vy + qw * ty + (qz * tx - qx * tz);
+            rz = vz + qw * tz + (qx * ty - qy * tx);
         }
 
         // ── Angle / speed quantizers ─────────────────────────────────────────

@@ -99,6 +99,17 @@
       <HintPath>$(GameDir)\Sea Power_Data\Managed\CommunityToolkit.Mvvm.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- GeoCodec reads the game's LCC projection (Globals.LCCTerrain): a SharedStatic
+         (Burst) holding a struct with a quaternion field (Mathematics). Both ship with
+         the game and are loaded before any mod, so they resolve at discovery. -->
+    <Reference Include="Unity.Mathematics">
+      <HintPath>$(GameDir)\Sea Power_Data\Managed\Unity.Mathematics.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Burst">
+      <HintPath>$(GameDir)\Sea Power_Data\Managed\Unity.Burst.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <!-- LiteNetLib — UDP networking. Merged into our DLL by ILRepack below. -->
