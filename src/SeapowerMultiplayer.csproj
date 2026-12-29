@@ -10,71 +10,77 @@
     <!-- Copy output DLL to BepInEx plugins folder after build -->
     <!-- Adjust GameDir to match your Seapower install path -->
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Sea Power</GameDir>
+    <!-- Where the reference assemblies come from. CI has no game install, so it builds
+         with UseGameLibs=true (SeaPower.GameLibs from NuGet) and passes BepInExCoreDir. -->
+    <GameLibsVersion>0.9.3</GameLibsVersion>
+    <ManagedDir Condition="'$(UseGameLibs)' == 'true'">$(NuGetPackageRoot)\seapower.gamelibs\$(GameLibsVersion)\ref\netstandard2.1</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">$(GameDir)\Sea Power_Data\Managed</ManagedDir>
+    <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(GameDir)\BepInEx\core</BepInExCoreDir>
   </PropertyGroup>
 
   <!-- BepInEx and Harmony — reference game-installed DLLs -->
   <ItemGroup>
     <Reference Include="BepInEx">
-      <HintPath>$(GameDir)\BepInEx\core\BepInEx.dll</HintPath>
+      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony">
-      <HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath>
+      <HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- Game code lives in Seapower-Scripts.dll, not Assembly-CSharp.dll -->
     <Reference Include="Seapower-Scripts">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\Seapower-Scripts.dll</HintPath>
+      <HintPath>$(ManagedDir)\Seapower-Scripts.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.PhysicsModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.IMGUIModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.IMGUIModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.IMGUIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.InputLegacyModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.InputLegacyModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.TextRenderingModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.ParticleSystemModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.ParticleSystemModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.ParticleSystemModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.AudioModule">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UnityEngine.AudioModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.AudioModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UniRx">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\UniRx.dll</HintPath>
+      <HintPath>$(ManagedDir)\UniRx.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ParadoxNotion">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\ParadoxNotion.dll</HintPath>
+      <HintPath>$(ManagedDir)\ParadoxNotion.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="com.rlabrecque.steamworks.net">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\com.rlabrecque.steamworks.net.dll</HintPath>
+      <HintPath>$(ManagedDir)\com.rlabrecque.steamworks.net.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- The game's UI framework. Our overlay is a NoesisView on its own camera,
          so it works in every scene instead of only inside a loaded mission. -->
     <Reference Include="Noesis.NoesisGUI">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\Noesis.NoesisGUI.dll</HintPath>
+      <HintPath>$(ManagedDir)\Noesis.NoesisGUI.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- Anchor Chain chainloader (ACPlugin attribute + IAnchorChainMod).
@@ -90,24 +96,24 @@
     <!-- AnchorChain is built against netstandard 2.1; reference the Unity facade
          so net472 can consume it. -->
     <Reference Include="netstandard">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\netstandard.dll</HintPath>
+      <HintPath>$(ManagedDir)\netstandard.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- Standing Orders (TacticalDoctrine) and its settings derive from the toolkit's
          ObservableObject, so touching them needs the reference. Shipped with the game. -->
     <Reference Include="CommunityToolkit.Mvvm">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\CommunityToolkit.Mvvm.dll</HintPath>
+      <HintPath>$(ManagedDir)\CommunityToolkit.Mvvm.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- GeoCodec reads the game's LCC projection (Globals.LCCTerrain): a SharedStatic
          (Burst) holding a struct with a quaternion field (Mathematics). Both ship with
          the game and are loaded before any mod, so they resolve at discovery. -->
     <Reference Include="Unity.Mathematics">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\Unity.Mathematics.dll</HintPath>
+      <HintPath>$(ManagedDir)\Unity.Mathematics.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Unity.Burst">
-      <HintPath>$(GameDir)\Sea Power_Data\Managed\Unity.Burst.dll</HintPath>
+      <HintPath>$(ManagedDir)\Unity.Burst.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
@@ -116,6 +122,12 @@
   <ItemGroup>
     <PackageReference Include="LiteNetLib" Version="1.3.5" />
     <PackageReference Include="ILRepack.Lib.MSBuild.Task" Version="2.0.34.2" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- PackageDownload, not PackageReference: the package targets netstandard2.1, which
+       net472 cannot reference. We only want the files; the HintPaths above pick them up. -->
+  <ItemGroup Condition="'$(UseGameLibs)' == 'true'">
+    <PackageDownload Include="SeaPower.GameLibs" Version="[$(GameLibsVersion)]" />
   </ItemGroup>
 
 
@@ -143,8 +155,8 @@
       <MergeInputs Include="$(OutputPath)LiteNetLib.dll" />
       <MergeLibDirs Include="$(OutputPath)" />
       <MergeLibDirs Include="..\lib" />
-      <MergeLibDirs Include="$(GameDir)\Sea Power_Data\Managed" />
-      <MergeLibDirs Include="$(GameDir)\BepInEx\core" />
+      <MergeLibDirs Include="$(ManagedDir)" />
+      <MergeLibDirs Include="$(BepInExCoreDir)" />
     </ItemGroup>
     <ILRepack
       Parallel="true"

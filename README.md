@@ -58,8 +58,8 @@ Steam workshop recieves the most up to date fixes and is the simplest installati
 If you prefer to manage things yourself:
 
 1. Install **Anchor Chain** and its preloader as above (this also installs BepInEx).
-2. Download **SeapowerMultiplayer.dll** and **_info.ini** from the [Releases](../../releases) page.
-3. Create a folder `Sea Power/Sea Power_Data/StreamingAssets/SeapowerMultiplayer/` and put both files inside it.
+2. Download **SeapowerMultiplayer-v\*.zip** from the [Releases](../../releases) page.
+3. Extract it into `Sea Power/Sea Power_Data/StreamingAssets/`, so you end up with a `SeapowerMultiplayer` folder there.
 4. Launch the game normally.
 
 </details>
