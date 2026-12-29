@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using HarmonyLib;
 using Noesis;
 using SeaPower;
 using UnityEngine;
@@ -64,7 +65,11 @@ namespace SeapowerMultiplayer.UI
             UpdateInputCapture();
         }
 
-        private void Awake() => useGUILayout = false;   // the fallback notice uses GUI, not GUILayout
+        private void Awake()
+        {
+            useGUILayout = false;   // the fallback notice uses GUI, not GUILayout
+            PatchOtherViewsInput();
+        }
 
         private void OnDisable() => ReleaseInputCapture();
 
@@ -72,6 +77,8 @@ namespace SeapowerMultiplayer.UI
         {
             ReleaseInputCapture();
             DestroyView();
+            _inputHarmony?.UnpatchSelf();
+            _inputHarmony = null;
         }
 
         // ── View construction ────────────────────────────────────────────────
@@ -119,6 +126,7 @@ namespace SeapowerMultiplayer.UI
 
                 _view.Content.DataContext = _vm;
                 HookPanelDrag();
+                _overlayView = _view;
 
                 _camera.enabled = false;
                 _view.enabled   = false;
@@ -140,6 +148,7 @@ namespace SeapowerMultiplayer.UI
             _host = null;
             _camera = null;
             _view = null;
+            _overlayView = null;
             _xaml = null;
             _dragBar = null;
             _panelOffset = null;
@@ -295,16 +304,22 @@ namespace SeapowerMultiplayer.UI
         private bool _keyboard;
 
         /// <summary>
-        /// Nothing is done to hold other views off. A Noesis view only calls
-        /// Event.Use() when it actually handled the click - that is why its input
-        /// entry points return bool - so a click that misses the overlay already
-        /// reaches the menu underneath on its own.
+        /// A Noesis view only calls Event.Use() when it actually handled the click
+        /// - that is why its input entry points return bool - so a click that
+        /// misses the overlay reaches the game underneath on its own.
         ///
-        /// An earlier version muted EnableMouse on every other view while the
-        /// cursor was over the overlay. That is what made the main menu
-        /// completely dead: one bad hover reading left the menu's own view muted
-        /// with nothing to turn it back on. Suppression is now limited to the
-        /// game's mission-side camera handling, which self-restores every tick.
+        /// The reverse is NOT guaranteed: since game 0.9 the main menu's view gets
+        /// the click before ours and consumes it, leaving the panel and its popups
+        /// dead in the menu (in a mission the game's own setMouseIsOverUIWindow,
+        /// called from SetCapturing, mutes its HUD for us, which is why that kept
+        /// working). While the cursor is on the overlay, every other view is
+        /// therefore deaf to mouse buttons - see OtherViewOnGUIPrefix.
+        ///
+        /// An earlier version did this by setting EnableMouse = false on the other
+        /// views and restoring it later. That is what once made the main menu
+        /// completely dead: one bad hover reading left the menu's view muted with
+        /// nothing to turn it back on. The patch holds no state between events, so
+        /// it cannot outlive the hover that caused it.
         /// </summary>
         private void UpdateInputCapture()
         {
@@ -346,6 +361,7 @@ namespace SeapowerMultiplayer.UI
         {
             if (on == _capturing) return;
             _capturing = on;
+            _pointerOnOverlay = on;
 
             // In a mission this stops the camera panning and the world taking
             // clicks under the panel. Menus need no equivalent: they are Noesis
@@ -393,6 +409,61 @@ namespace SeapowerMultiplayer.UI
             SetTyping(false);
             SetKeyboard(false);
             _dragging = false;
+        }
+
+        // ── Holding other views off ──────────────────────────────────────────
+
+        private static NoesisView? _overlayView;
+        private static bool _pointerOnOverlay;
+        private static Harmony? _inputHarmony;
+
+        /// <summary>
+        /// Patched by hand rather than through PatchAll: OnGUI is a private method
+        /// of the Noesis integration, and if a Noesis update renames it, PatchAll
+        /// would throw and take the whole mod down over a UI nicety. Here the
+        /// overlay just loses menu clicks again, with a warning saying why.
+        /// </summary>
+        private static void PatchOtherViewsInput()
+        {
+            if (_inputHarmony != null) return;
+            try
+            {
+                var target = AccessTools.Method(typeof(NoesisView), "OnGUI");
+                if (target == null)
+                {
+                    Plugin.Log.LogWarning("[UI] NoesisView.OnGUI not found - the overlay may not take clicks in the main menu.");
+                    return;
+                }
+                _inputHarmony = new Harmony(PluginInfo.PLUGIN_GUID + ".overlay-input");
+                _inputHarmony.Patch(target,
+                    prefix:    new HarmonyMethod(typeof(NoesisOverlay), nameof(OtherViewOnGUIPrefix)),
+                    finalizer: new HarmonyMethod(typeof(NoesisOverlay), nameof(OtherViewOnGUIFinalizer)));
+            }
+            catch (Exception ex)
+            {
+                _inputHarmony = null;
+                Plugin.Log.LogWarning($"[UI] Could not patch NoesisView.OnGUI - the overlay may not take clicks in the main menu. {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// While the cursor is on the overlay, any OTHER view handles this IMGUI
+        /// event with its mouse off, so a click (or the release that completes it)
+        /// cannot be consumed before it reaches ours. Keyboard events are untouched.
+        /// <paramref name="__state"/> carries the view's own setting to the
+        /// finalizer, which puts it back before this call returns.
+        /// </summary>
+        private static void OtherViewOnGUIPrefix(NoesisView __instance, out bool? __state)
+        {
+            __state = null;
+            if (!_pointerOnOverlay || __instance == _overlayView || !__instance.EnableMouse) return;
+            __state = true;
+            __instance.EnableMouse = false;
+        }
+
+        private static void OtherViewOnGUIFinalizer(NoesisView __instance, bool? __state)
+        {
+            if (__state == true && __instance != null) __instance.EnableMouse = true;
         }
 
         // ── Fallback notice ──────────────────────────────────────────────────
