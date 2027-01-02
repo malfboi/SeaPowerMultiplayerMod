@@ -397,7 +397,7 @@ namespace SeapowerMultiplayer.Launcher
             }
         }
 
-        private const string CurrentVersion = "1.0.5";
+        private const string CurrentVersion = "1.0.6";
 
         /// <summary>Shown in the WHAT'S NEW panel. Replace wholesale each release.</summary>
         private static readonly string[] WhatsNew =
