@@ -681,6 +681,15 @@ namespace SeapowerMultiplayer
         public static void ApplyReceivedSession(SessionSyncMessage msg)
         {
             Log.LogInfo($"[Session] Received SessionSync: loadByName={msg.LoadByName}, mission={msg.MissionFileName}, save={msg.SaveFileContent?.Length ?? 0}ch, rngSeed={msg.RngSeed}, hostTimeVote={msg.HostTimeVoteEnabled}");
+
+            // Load-by-name opened whatever path the sender named. No version sends it;
+            // the flag stays on the wire only so the protocol does not change.
+            if (msg.LoadByName)
+            {
+                Log.LogWarning("[Session] Ignoring a load-by-name SessionSync.");
+                return;
+            }
+
             IsReceiving = true;
 
             TimeSyncManager.SetHostVoteMode(msg.HostTimeVoteEnabled);
@@ -698,44 +707,12 @@ namespace SeapowerMultiplayer
                 _pendingRngSeed = msg.RngSeed;
                 _pendingGameSeconds = msg.GameSeconds;
 
-                if (msg.LoadByName)
-                    ApplyByName(msg);
-                else
-                    ApplyBySaveFile(msg);
+                ApplyBySaveFile(msg);
             }
             finally
             {
                 IsReceiving = false;
             }
-        }
-
-        private static void ApplyByName(SessionSyncMessage msg)
-        {
-            string missionPath = msg.MissionFileName;
-
-            if (!File.Exists(missionPath))
-            {
-                string fileName = Path.GetFileName(missionPath);
-                string resolved = Singleton<FileManager>.Instance?.GetFile(
-                    "missions/" + fileName) ?? "";
-                if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
-                    missionPath = resolved;
-                else
-                {
-                    Log.LogWarning($"[Session] Cannot find mission locally: {msg.MissionFileName}");
-                    SimSyncManager.ReportIssue(
-                        "SYNC FAILED — mission not installed on this PC.",
-                        $"The host is playing \"{msg.MissionFileName}\". Install it and ask them to press Send again.");
-                    return;
-                }
-            }
-
-            // OpenMission, not a bare path: it also mounts the mission's own data and
-            // briefing folders (and unpacks a bundle), which loading now relies on.
-            Globals.OpenMission(missionPath);
-            SceneLoading = true;
-            DoUnloadAndLoad();
-            Log.LogInfo($"[Session] Loading mission by name: {Path.GetFileName(missionPath)}");
         }
 
         private static void ApplyBySaveFile(SessionSyncMessage msg)
@@ -746,22 +723,21 @@ namespace SeapowerMultiplayer
             string saveFileName = Plugin.Instance.CfgIsHost.Value ? "MPSession.sav" : "MPSession_client.sav";
             string savePath    = Path.Combine(savesDir, saveFileName);
             string missionDir  = Path.Combine(Application.persistentDataPath, "MPMission");
-            string missionPath = Path.Combine(missionDir, msg.MissionFileName);
+            // Fixed name: msg.MissionFileName is chosen by the sender, and one holding
+            // "..\" or a full path would write its content anywhere on this PC.
+            string missionPath = Path.Combine(missionDir, "MPMission.ini");
 
             Log.LogInfo($"[Session] Writing save to: {savePath}");
             Log.LogInfo($"[Session] Mission file: {missionPath}");
 
-            string patchedSave = msg.SaveFileContent;
-            if (!string.IsNullOrEmpty(msg.MissionFileContent))
+            bool hasMission = !string.IsNullOrEmpty(msg.MissionFileContent);
+            string patchedSave = SanitizeReceivedSave(
+                msg.SaveFileContent, hasMission ? missionPath.Replace("\\", "/") : null);
+            if (hasMission)
             {
                 Directory.CreateDirectory(missionDir);
                 File.WriteAllText(missionPath, msg.MissionFileContent);
                 Log.LogInfo($"[Session] Wrote mission file ({msg.MissionFileContent.Length} chars)");
-
-                patchedSave = Regex.Replace(
-                    patchedSave,
-                    @"(?im)^(\s*BaseFile\s*=\s*).*$",
-                    m => m.Groups[1].Value + missionPath.Replace("\\", "/"));
             }
 
             // Campaign missions need the companion "<save>_campaign.ini" next to the
@@ -856,6 +832,50 @@ namespace SeapowerMultiplayer
             DoUnloadAndLoad();
             Log.LogInfo("[Session] MissionManager.DoLoad called — waiting for scene...");
         }
+
+        /// <summary>
+        /// Stops a received save naming files outside the game's own folders. The game
+        /// opens an absolute BaseFile directly, network shares included, so it becomes
+        /// <paramref name="missionPath"/>, or with none sent must be a relative path.
+        ///
+        /// Works line by line the way IniHandler reads the file, so nothing it accepts is
+        /// missed here. LinearCampaignSavePath comes out in its usual spelling, which is
+        /// what the rewrite in ApplyBySaveFile matches on. "#!" directives can build a key out of
+        /// pieces; SerializeIni never writes them, so they are dropped.
+        /// </summary>
+        internal static string SanitizeReceivedSave(string save, string? missionPath)
+        {
+            var sb = new StringBuilder(save.Length);
+            foreach (string line in save.Split(new[] { "\r\n", "\r", "\n" }, System.StringSplitOptions.None))
+            {
+                string text = line.Trim();
+                if (text.StartsWith("#!", System.StringComparison.Ordinal)) continue;
+
+                int eq = text.IndexOf('=');
+                string key = eq < 0 ? "" : text.Substring(0, eq).Trim();
+                if (key.Equals("BaseFile", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    string value = missionPath ?? text.Substring(eq + 1).Trim();
+                    if (missionPath == null && !IsSafeRelativePath(value))
+                    {
+                        Log.LogWarning("[Session] Dropped a BaseFile pointing outside the game folders.");
+                        value = "";
+                    }
+                    text = "BaseFile=" + value;
+                }
+                else if (key.Equals("LinearCampaignSavePath", System.StringComparison.OrdinalIgnoreCase))
+                    text = "LinearCampaignSavePath=" + text.Substring(eq + 1).Trim();
+                else
+                    text = line;
+
+                sb.Append(text).Append("\r\n");
+            }
+            return sb.ToString();
+        }
+
+        private static bool IsSafeRelativePath(string path)
+            => path.IndexOf(':') < 0 && !path.Contains("..")
+               && path.TrimStart('/', '\\') == path;
 
         /// <summary>
         /// Make <paramref name="side"/> this machine's PlayerTaskforce in an INI-format

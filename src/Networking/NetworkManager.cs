@@ -1011,6 +1011,13 @@ namespace SeapowerMultiplayer
 
                 case MessageType.SessionSync:
                 {
+                    // Host to guest only. Applying one writes files and reloads the
+                    // mission, which no guest may do to the host.
+                    if (_isHost)
+                    {
+                        Log.LogWarning($"[Net] Ignoring SessionSync from guest {from}");
+                        break;
+                    }
                     var msg = SessionSyncMessage.Deserialize(reader);
                     _mainThreadQueue.Enqueue(() => SessionManager.ApplyReceivedSession(msg));
                     break;
